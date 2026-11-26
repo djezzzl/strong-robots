@@ -2,6 +2,7 @@
 import { drawUnit } from './draw-robot.js';
 import { sfx } from './sfx.js';
 import { GROUND, CRATE, SPIKES, EMPTY, posKey } from '../game/terrain.js';
+import { MAPS, PICKUPS } from '../data/maps.js';
 
 export const CELL = 64;
 const lerp = (a, b, p) => a + (b - a) * p;
@@ -26,6 +27,8 @@ export class BattleView {
     this.w = state.level.w * CELL;
     this.h = state.level.h * CELL;
     this.cells = [...state.level.cells];
+    this.pickups = { ...state.level.pickups };
+    this.theme = MAPS[state.level.map] || MAPS.city;
     this.actors = new Map();
     this.sync();
     this.background = this.makeBackground();
@@ -62,6 +65,7 @@ export class BattleView {
     }
     for (const id of [...this.actors.keys()]) if (!ids.has(id)) this.actors.delete(id);
     this.cells = [...this.state.level.cells];
+    this.pickups = { ...this.state.level.pickups };
   }
 
   cellFromPoint(clientX, clientY) {
@@ -190,6 +194,16 @@ export class BattleView {
         });
         return;
       }
+      case 'pickup': {
+        const c = this.center(e);
+        const info = PICKUPS[e.kind];
+        delete this.pickups[posKey(e.x, e.y)];
+        sfx.heal();
+        this.burst(c.x, c.y, info.color, 18, 160);
+        this.float(c.x, c.y - 50, `${info.icon} ${e.text}`, info.color, 24);
+        await this.wait(300);
+        return;
+      }
       case 'guard': {
         if (!a) return;
         const c = this.center(a);
@@ -291,23 +305,54 @@ export class BattleView {
   makeBackground() {
     const c = new OffscreenCanvasLike(this.w, this.h);
     const g = c.ctx;
+    const th = this.theme;
     const sky = g.createLinearGradient(0, 0, 0, this.h);
-    sky.addColorStop(0, '#0d1b3e');
-    sky.addColorStop(0.6, '#2b4c8c');
-    sky.addColorStop(1, '#f39c6b');
+    sky.addColorStop(0, th.sky[0]);
+    sky.addColorStop(0.6, th.sky[1]);
+    sky.addColorStop(1, th.sky[2]);
     g.fillStyle = sky;
     g.fillRect(0, 0, this.w, this.h);
-    g.fillStyle = 'rgba(255,255,255,0.8)';
-    for (let i = 0; i < 60; i++) g.fillRect((i * 197) % this.w, (i * 83) % (this.h * 0.45), 2, 2);
-    g.fillStyle = '#1c2a4a';
-    for (let x = 0, i = 0; x < this.w; i++) {
-      const bw = 40 + ((i * 37) % 50);
-      const bh = 80 + ((i * 53) % 160);
-      g.fillRect(x, this.h - bh - 60, bw, bh + 60);
-      g.fillStyle = 'rgba(255,214,79,0.5)';
-      for (let wy = this.h - bh - 50; wy < this.h - 70; wy += 18) for (let wx = x + 6; wx < x + bw - 8; wx += 12) if ((wx + wy + i) % 3 === 0) g.fillRect(wx, wy, 5, 7);
-      g.fillStyle = '#1c2a4a';
-      x += bw + 6;
+    if (th.stars) {
+      g.fillStyle = 'rgba(255,255,255,0.8)';
+      for (let i = 0; i < 60 * (this.w / 1152); i++) g.fillRect((i * 197) % this.w, (i * 83) % (this.h * 0.45), 2, 2);
+    }
+    g.fillStyle = th.far;
+    const base = this.h - 60;
+    if (th.scenery === 'buildings' || th.scenery === 'chimneys') {
+      for (let x = 0, i = 0; x < this.w; i++) {
+        const bw = th.scenery === 'chimneys' ? 30 + ((i * 29) % 40) : 40 + ((i * 37) % 50);
+        const bh = 80 + ((i * 53) % 160);
+        g.fillStyle = th.far;
+        g.fillRect(x, base - bh, bw, bh + 60);
+        if (th.scenery === 'chimneys' && i % 2 === 0) {
+          g.fillStyle = 'rgba(120,120,120,0.35)';
+          for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(x + bw / 2 + k * 10, base - bh - 20 - k * 22, 12 + k * 6, 0, Math.PI * 2); g.fill(); }
+        }
+        g.fillStyle = th.lights;
+        for (let wy = base - bh + 10; wy < base - 10; wy += 18) for (let wx = x + 6; wx < x + bw - 8; wx += 12) if ((wx + wy + i) % 3 === 0) g.fillRect(wx, wy, 5, 7);
+        x += bw + 6;
+      }
+    } else if (th.scenery === 'dunes') {
+      g.fillStyle = 'rgba(255,255,200,0.8)';
+      g.beginPath(); g.arc(this.w * 0.8, this.h * 0.18, 40, 0, Math.PI * 2); g.fill();
+      g.fillStyle = th.far;
+      for (let x = -100, i = 0; x < this.w + 100; x += 220, i++) { g.beginPath(); g.ellipse(x, base + 20, 180, 70 + (i % 3) * 30, 0, Math.PI, 0); g.fill(); }
+      for (let x = 60, i = 0; x < this.w; x += 300, i++) { g.fillRect(x, base - 140 - (i % 2) * 40, 70, 200); }
+    } else if (th.scenery === 'mountains') {
+      for (let x = -80, i = 0; x < this.w + 80; x += 200, i++) {
+        const ph = 220 + ((i * 71) % 140);
+        g.fillStyle = th.far;
+        g.beginPath(); g.moveTo(x - 140, base + 60); g.lineTo(x, base - ph); g.lineTo(x + 140, base + 60); g.fill();
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.moveTo(x - 40, base - ph + 70); g.lineTo(x, base - ph); g.lineTo(x + 40, base - ph + 70); g.fill();
+      }
+    } else if (th.scenery === 'trees') {
+      for (let x = 10, i = 0; x < this.w; x += 70 + (i * 23) % 40, i++) {
+        const th2 = 120 + ((i * 47) % 120);
+        g.fillStyle = '#3e2723'; g.fillRect(x + 10, base - th2, 10, th2 + 60);
+        g.fillStyle = th.far;
+        for (const [dx, dy, r] of [[15, -th2, 34], [-8, -th2 + 20, 24], [38, -th2 + 18, 24]]) { g.beginPath(); g.arc(x + dx, base + dy, r, 0, Math.PI * 2); g.fill(); }
+      }
     }
     return c.canvas;
   }
@@ -321,14 +366,14 @@ export class BattleView {
         const py = y * CELL;
         if (v === GROUND) {
           const top = y === 0 || this.cells[(y - 1) * w + x] !== GROUND;
-          ctx.fillStyle = (x + y) % 2 ? '#5d4a3a' : '#66513f';
+          ctx.fillStyle = this.theme.ground[(x + y) % 2];
           ctx.fillRect(px, py, CELL, CELL);
           ctx.fillStyle = 'rgba(0,0,0,0.15)';
           ctx.fillRect(px + 10 + ((x * 7 + y * 3) % 30), py + 20 + ((x * 11) % 25), 8, 6);
           if (top) {
-            ctx.fillStyle = '#4caf50';
+            ctx.fillStyle = this.theme.top[0];
             ctx.fillRect(px, py, CELL, 12);
-            ctx.fillStyle = '#81c784';
+            ctx.fillStyle = this.theme.top[1];
             ctx.fillRect(px, py, CELL, 4);
           }
         } else if (v === CRATE) {
@@ -360,6 +405,29 @@ export class BattleView {
         }
       }
     }
+    this.drawPickups(ctx, t);
+  }
+
+  drawPickups(ctx, t) {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '28px system-ui, sans-serif';
+    for (const [key, kind] of Object.entries(this.pickups)) {
+      const [x, y] = key.split(',').map(Number);
+      const info = PICKUPS[kind];
+      const cx = x * CELL + CELL / 2;
+      const cy = y * CELL + CELL / 2 + 6 + Math.sin(t * 3 + x) * 4;
+      const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 26);
+      glow.addColorStop(0, info.color);
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.55 + Math.sin(t * 5 + x) * 0.15;
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(cx, cy, 26, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#fff';
+      ctx.fillText(info.icon, cx, cy);
+    }
+    ctx.textBaseline = 'alphabetic';
   }
 
   drawOverlay(ctx, t) {
@@ -425,7 +493,9 @@ export class BattleView {
     const list = [...this.actors.values()].sort((a, b) => a.y - b.y);
     for (const a of list) {
       const u = a.unit;
-      const px = (a.x + a.ox) * CELL + CELL / 2;
+      const half = 30 * u.scale * a.pop;
+      // Giant robots near the edge are nudged inward so they never get cut off.
+      const px = Math.max(half, Math.min(this.w - half, (a.x + a.ox) * CELL + CELL / 2));
       const py = (a.y + a.oy + 1) * CELL - 2;
       const size = 58 * u.scale * a.pop;
       ctx.globalAlpha = a.alpha * 0.35;
@@ -434,11 +504,11 @@ export class BattleView {
       ctx.globalAlpha = 1;
       const selected = this.overlay.selected === u.id;
       const done = u.team === this.state.team && u.team === 'player' && u.acted && !this.busy;
-      drawUnit(ctx, px, py, u, { size, facing: u.facing, t: t + (u.id.charCodeAt(1) || 0), flash: a.flash, alpha: a.alpha * (done ? 0.7 : 1), glow: selected ? '#4fc3f7' : null });
+      drawUnit(ctx, px, py, u, { size, facing: u.facing, t: t + (u.id.charCodeAt(1) || 0), flash: a.flash, alpha: a.alpha * (done ? 0.7 : 1), glow: selected ? '#4fc3f7' : u.boss ? '#ff1744' : null });
       if (a.alpha < 0.05) continue;
-      const barW = 50;
-      const bx = px - barW / 2;
-      const by = py - size * 1.08 - 14;
+      const barW = u.boss ? 120 : 50;
+      const bx = Math.max(4, Math.min(this.w - barW - 4, px - barW / 2));
+      const by = Math.max(18, py - size * 1.08 - 14);
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.beginPath(); ctx.roundRect(bx - 2, by - 2, barW + 4, 11, 4); ctx.fill();
       const frac = Math.max(0, a.hp / u.maxHp);
@@ -449,17 +519,22 @@ export class BattleView {
       ctx.beginPath(); ctx.roundRect(bx - 2, by - 2, barW + 4, 11, 4); ctx.stroke();
       ctx.font = '16px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      if (u.guarding) ctx.fillText('🛡️', px + 36, by + 8);
-      if (u.lockOn) ctx.fillText('🎯', px - 36, by + 8);
+      const side = barW / 2 + 12;
+      const bcx = bx + barW / 2;
+      if (u.guarding) ctx.fillText('🛡️', bcx + side, by + 8);
+      if (u.lockOn) ctx.fillText('🎯', bcx - side, by + 8);
       if (selected) {
         const ay = by - 16 + Math.sin(t * 6) * 4;
         ctx.fillStyle = '#4fc3f7';
         ctx.beginPath(); ctx.moveTo(px - 9, ay - 10); ctx.lineTo(px + 9, ay - 10); ctx.lineTo(px, ay); ctx.closePath(); ctx.fill();
       }
-      if (u.recipe) {
-        ctx.font = 'bold 12px system-ui, sans-serif';
-        ctx.fillStyle = '#ffd54f';
-        ctx.fillText(u.recipe, px, py + 14 > this.h ? py - 4 : py + 14);
+      if (u.powerUp) ctx.fillText('⚡', bcx + side + (u.guarding ? 22 : 0), by + 8);
+      if (u.recipe || u.boss) {
+        ctx.font = `bold ${u.boss ? 15 : 12}px system-ui, sans-serif`;
+        ctx.fillStyle = u.boss ? '#ff5252' : '#ffd54f';
+        const label = u.boss ? `👑 ${u.name} ${Math.ceil(a.hp)}/${u.maxHp}` : u.recipe;
+        const lw = ctx.measureText(label).width / 2 + 4;
+        ctx.fillText(label, Math.max(lw, Math.min(this.w - lw, px)), u.boss ? by - 8 : py + 14 > this.h ? py - 4 : py + 14);
       }
     }
   }

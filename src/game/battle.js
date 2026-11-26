@@ -1,6 +1,7 @@
 // Battle state machine. Every action mutates state and returns events for the view to animate.
 import { createRng } from '../core/rng.js';
-import { HEADS, ARMS, LEGS } from '../data/parts.js';
+import { HEADS, ARMS, LEGS, GUARD } from '../data/parts.js';
+import { BOSSES, PICKUPS } from '../data/maps.js';
 import { buildUnit } from './robot.js';
 import { canMerge, mergeUnits, recipeFor, RECIPES } from './merge.js';
 import { generateLevel, DIFFICULTY } from './level.js';
@@ -27,20 +28,46 @@ export function randomEnemyBlueprint(rng, tier, core) {
   };
 }
 
-export function createBattle({ blueprints, difficulty = 'easy', seed = Date.now() }) {
+export const MAX_TEAM = 6;
+
+// Bosses scale with the team so a raid is a real fight for 1 robot or 6.
+export function buildBoss(boss, { id, x, y, players, cfg }) {
+  const unit = buildUnit({ ...boss.bp, name: boss.name }, { id, team: 'enemy', x, y });
+  const maxHp = Math.round(boss.hp * (0.6 + 0.3 * players) * cfg.hpScale);
+  return {
+    ...unit,
+    name: boss.name,
+    maxHp, hp: maxHp,
+    armor: boss.armor,
+    attacks: [...boss.attacks.map((a) => ({ ...a })), { ...GUARD }],
+    dmgScale: cfg.dmgScale,
+    boss: boss.id,
+    heavy: true,
+    scale: boss.scale,
+  };
+}
+
+// opts: { blueprints, difficulty, seed, map, size, boss }
+export function createBattle({ blueprints, difficulty = 'easy', seed = Date.now(), map = 'city', size = 'medium', boss = null }) {
   const cfg = DIFFICULTY[difficulty] || DIFFICULTY.easy;
-  const level = generateLevel(difficulty, seed);
+  const team = blueprints.slice(0, MAX_TEAM);
+  const bossDef = boss ? BOSSES[boss] : null;
+  const minions = { easy: 0, normal: 1, hard: 2 }[difficulty] ?? 0;
+  const enemies = bossDef ? 1 + minions : cfg.enemies + Math.max(0, team.length - 3);
+  const level = generateLevel(difficulty, seed, { map, size, players: team.length, enemies });
   const rng = createRng(seed ^ 0x9e3779b9);
-  const state = { level, rng, difficulty, team: 'player', round: 1, nextId: 1, winner: null, units: [] };
-  blueprints.slice(0, 3).forEach((bp, i) => {
+  const state = { level, rng, difficulty, boss: bossDef?.id || null, team: 'player', round: 1, nextId: 1, winner: null, units: [] };
+  team.forEach((bp, i) => {
     const s = level.playerSpawns[i];
     state.units.push(buildUnit(bp, { id: `p${state.nextId++}`, team: 'player', x: s.x, y: s.y }));
   });
   // On hard, the first two enemies are a matching pair so they can combine.
-  const pairCores = difficulty === 'hard' ? rng.pick(RECIPES.filter((r) => r.cores.length === 2)).cores : [];
+  const pairCores = difficulty === 'hard' && !bossDef ? rng.pick(RECIPES.filter((r) => r.cores.length === 2)).cores : [];
   level.enemySpawns.forEach((s, i) => {
+    const id = `e${state.nextId++}`;
+    if (bossDef && i === 0) { state.units.push(buildBoss(bossDef, { id, x: s.x, y: s.y, players: team.length, cfg })); return; }
     const bp = randomEnemyBlueprint(rng, cfg.tier, pairCores[i]);
-    const enemy = buildUnit(bp, { id: `e${state.nextId++}`, team: 'enemy', x: s.x, y: s.y, hpScale: cfg.hpScale });
+    const enemy = buildUnit(bp, { id, team: 'enemy', x: s.x, y: s.y, hpScale: cfg.hpScale });
     enemy.dmgScale = cfg.dmgScale;
     state.units.push(enemy);
   });
@@ -103,6 +130,22 @@ function checkWinner(state, events) {
   if (state.winner) events.push({ type: 'end', winner: state.winner });
 }
 
+// Robots grab any pickup they walk, jump or land on.
+function collectPickup(state, unit, cell, events) {
+  const key = posKey(cell.x, cell.y);
+  const kind = state.level.pickups?.[key];
+  if (!kind) return;
+  delete state.level.pickups[key];
+  events.push({ type: 'pickup', id: unit.id, kind, x: cell.x, y: cell.y, text: PICKUPS[kind].text });
+  if (kind === 'heal') {
+    const amount = Math.min(30, unit.maxHp - unit.hp);
+    unit.hp += amount;
+    if (amount) events.push({ type: 'heal', id: unit.id, amount, hp: unit.hp });
+  } else if (kind === 'power') unit.powerUp = true;
+  else if (kind === 'shield') unit.armor += 3;
+  else if (kind === 'speed') unit.move += 1;
+}
+
 export function moveUnit(state, id, x, y) {
   const events = [];
   const map = movesFor(state, id);
@@ -114,6 +157,7 @@ export function moveUnit(state, id, x, y) {
   unit.y = y;
   unit.moved = true;
   events.push({ type: 'move', id, path });
+  for (const step of path.slice(1)) collectPickup(state, unit, step, events);
   if (cellAt(state.level, x, y) === SPIKES) damageUnit(state, unit, 8, events);
   checkWinner(state, events);
   return events;
@@ -124,6 +168,7 @@ export function canUse(unit, attack) {
 }
 
 function knockback(state, attacker, target, power, events) {
+  if (target.heavy) return;
   const dir = Math.sign(target.x - attacker.x) || attacker.facing;
   for (let i = 0; i < power && target.hp > 0; i++) {
     const nx = target.x + dir;
@@ -162,6 +207,7 @@ export function performAction(state, id, attackId, target = {}) {
     events.push({ type: 'attack', id, attack, from: { x: unit.x, y: unit.y }, to: { x: unit.x, y: unit.y }, targets: victims.map((v) => ({ x: v.x, y: v.y })) });
     for (const v of victims) damageUnit(state, v, rollDamage(attack, unit, v, state.rng), events);
     unit.lockOn = false;
+    unit.powerUp = false;
   } else {
     const valid = targetsFor(state, unit, attack);
     const t = target.unitId ? getUnit(state, target.unitId) : null;
@@ -182,6 +228,7 @@ export function performAction(state, id, attackId, target = {}) {
     }
     if (t && attack.knockback && t.hp > 0) knockback(state, unit, t, attack.knockback, events);
     unit.lockOn = false;
+    unit.powerUp = false;
   }
   unit.acted = true;
   unit.moved = true;

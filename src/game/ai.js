@@ -5,6 +5,14 @@ import { posKey, cellAt, SPIKES } from './terrain.js';
 
 const hazard = (state, cell) => (cellAt(state.level, cell.x, cell.y) === SPIKES ? 15 : 0);
 
+// How much an enemy wants the pickup lying on this cell.
+function pickupValue(state, unit, cell) {
+  const kind = state.level.pickups?.[posKey(cell.x, cell.y)];
+  if (!kind) return 0;
+  if (kind === 'heal') return unit.hp < unit.maxHp - 15 ? 12 : 2;
+  return 6;
+}
+
 function scoreAttack(state, unit, attack, from) {
   if (attack.type === 'storm') {
     const victims = stormVictims(state, unit, attack, from);
@@ -32,7 +40,7 @@ export function planFor(state, unit) {
       if (!canUse(unit, attack)) continue;
       const res = scoreAttack(state, unit, attack, cell);
       if (!res) continue;
-      const score = res.score - cell.cost * 0.1 - hazard(state, cell);
+      const score = res.score - cell.cost * 0.1 - hazard(state, cell) + pickupValue(state, unit, cell);
       if (!best || score > best.score) best = { score, cell, attack, target: res.target };
     }
   }
@@ -44,7 +52,7 @@ function approach(state, unit) {
   const moves = movesFor(state, unit.id);
   let best = null;
   for (const cell of moves.values()) {
-    const d = Math.min(...foes.map((f) => dist(cell, f))) + hazard(state, cell);
+    const d = Math.min(...foes.map((f) => dist(cell, f))) + hazard(state, cell) - pickupValue(state, unit, cell) / 4;
     if (!best || d < best.d || (d === best.d && cell.cost < best.cost)) best = { d, x: cell.x, y: cell.y, cost: cell.cost };
   }
   return best;

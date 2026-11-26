@@ -2,7 +2,7 @@
 import { normalizeBlueprint } from './game/robot.js';
 
 const KEY = 'strong-robots-garage-v1';
-export const MAX_ROBOTS = 4;
+export const MAX_ROBOTS = 10;
 
 export const STARTER_ROBOTS = [
   { name: 'Blaze', color: '#e53935', head: 'visor', body: 'racer', left: 'blaster', right: 'fist', legs: 'wheels' },

@@ -6,6 +6,7 @@ import { hasLineOfSight, baseDamage } from '../src/game/combat.js';
 import { GROUND, EMPTY, CRATE, posKey } from '../src/game/terrain.js';
 import { createWallTest, useWallAttack, starsFor } from '../src/game/walltest.js';
 import { createRng } from '../src/core/rng.js';
+import { MAPS, SIZES } from '../src/data/maps.js';
 
 const bp = (body, extra = {}) => ({ name: 'T', color: '#fff', head: 'visor', body, left: 'blaster', right: 'fist', legs: 'walker', ...extra });
 
@@ -104,6 +105,59 @@ test('combine partners are listed even when far away', () => {
   jet.x = car.x + 4;
   assert.deepEqual(mergeOptions(s, car.id), []);
   assert.deepEqual(combinePartners(s, car.id), [{ id: jet.id, name: jet.name, recipe: 'Sky Racer', near: false }]);
+});
+
+test('teams of 6 spawn on every map and size, with more enemies', () => {
+  for (const map of Object.keys(MAPS)) for (const size of Object.keys(SIZES)) {
+    const s = createBattle({ blueprints: Array.from({ length: 6 }, () => bp('racer')), difficulty: 'hard', seed: 9, map, size });
+    assert.equal(aliveUnits(s, 'player').length, 6, `${map} ${size}`);
+    assert.equal(aliveUnits(s, 'enemy').length, 7, `${map} ${size}`);
+    assert.ok(s.level.w >= SIZES[size].w);
+    assert.ok(Object.keys(s.level.pickups).length >= SIZES[size].pickups, `${map} ${size} pickups`);
+  }
+});
+
+test('walking over pickups heals, powers up, armors and speeds up', () => {
+  const s = setup([bp('racer')], [bp('beast')]);
+  const p = s.units[0];
+  p.hp = 10;
+  s.level.pickups = { [posKey(1, 2)]: 'heal', [posKey(2, 2)]: 'power', [posKey(3, 2)]: 'shield', [posKey(4, 2)]: 'speed' };
+  const { armor, move } = p;
+  const ev = moveUnit(s, p.id, 4, 2);
+  assert.deepEqual(ev.filter((e) => e.type === 'pickup').map((e) => e.kind), ['heal', 'power', 'shield', 'speed']);
+  assert.equal(p.hp, 40);
+  assert.ok(p.powerUp);
+  assert.equal(p.armor, armor + 3);
+  assert.equal(p.move, move + 1);
+  assert.deepEqual(s.level.pickups, {});
+  assert.ok(performAction(s, p.id, 'blaster', { unitId: 'e0' }).some((e) => e.type === 'damage'));
+  assert.ok(!p.powerUp, 'power core is used by the next attack');
+});
+
+test('raid bosses are giant, tough and scale with the team', () => {
+  const small = createBattle({ blueprints: [bp('racer')], difficulty: 'easy', seed: 4, boss: 'kong' });
+  const big = createBattle({ blueprints: Array.from({ length: 6 }, () => bp('racer')), difficulty: 'easy', seed: 4, boss: 'kong' });
+  const [b1] = aliveUnits(small, 'enemy');
+  const [b6] = aliveUnits(big, 'enemy');
+  assert.equal(aliveUnits(small, 'enemy').length, 1);
+  assert.equal(b1.boss, 'kong');
+  assert.ok(b1.scale >= 2);
+  assert.ok(b6.maxHp > b1.maxHp);
+  assert.ok(b1.attacks.some((a) => a.id === 'boss-slam'));
+  assert.equal(aliveUnits(createBattle({ blueprints: [bp('racer')], difficulty: 'hard', seed: 4, boss: 'omega' }), 'enemy').length, 3, 'hard bosses bring 2 helpers');
+});
+
+test('combined robots grow: 2 robots 1.5x, 3 robots 2x', () => {
+  const s = setup([bp('racer'), bp('jet'), bp('titan')], [bp('beast')]);
+  const [car, jet, titan] = s.units;
+  const sky = getUnit(s, mergeRobots(s, car.id, jet.id)[0].newId);
+  assert.equal(sky.scale, 1.5);
+  endTurn(s); endTurn(s);
+  Object.assign(sky, { x: 1, y: 2 });
+  Object.assign(titan, { x: 2, y: 2 });
+  const omega = getUnit(s, mergeRobots(s, sky.id, titan.id)[0].newId);
+  assert.equal(omega.name, 'Omega Prime');
+  assert.equal(omega.scale, 2);
 });
 
 test('storm ultimates hit every enemy in range', () => {

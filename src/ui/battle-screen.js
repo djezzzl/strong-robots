@@ -8,9 +8,9 @@ import { runEnemyTurn } from '../game/ai.js';
 import { targetsFor, stormVictims, isSelfAction, dist } from '../game/combat.js';
 import { posKey, cellAt, CRATE } from '../game/terrain.js';
 
-export function battleScreen(app, { robots, difficulty, seed = Date.now() }) {
-  app.lastBattle = { robots, difficulty };
-  const state = createBattle({ blueprints: robots.map((i) => app.garage.robots[i]), difficulty, seed });
+export function battleScreen(app, { robots, difficulty, map, size, boss, seed = Date.now() }) {
+  app.lastBattle = { robots, difficulty, map, size, boss };
+  const state = createBattle({ blueprints: robots.map((i) => app.garage.robots[i]), difficulty, seed, map, size, boss });
   const canvas = h('canvas', { class: 'battle-canvas', 'aria-label': 'Battlefield' });
   const view = new BattleView(canvas);
   const panel = h('div', { class: 'battle-panel' });
@@ -27,7 +27,7 @@ export function battleScreen(app, { robots, difficulty, seed = Date.now() }) {
   let selected = aliveUnits(state, 'player')[0]?.id || null;
   let pending = null;
   const canCombine = aliveUnits(state, 'player').some((u) => combinePartners(state, u.id).length);
-  let hint = canCombine ? 'Tip: 🤝 robots can COMBINE! Walk them next to each other.' : 'Tap a blue square to move, then pick an attack!';
+  let hint = boss ? `👑 RAID! Team up to beat ${state.units.find((u) => u.boss)?.name}. Grab ❤️⚡🛡️👟 pickups!` : canCombine ? 'Tip: 🤝 robots can COMBINE! Walk them next to each other.' : 'Tap a blue square to move, then pick an attack!';
 
   const ui = { state, view, get selected() { return selected; }, get pending() { return pending; } };
   globalThis.__game = { ...(globalThis.__game || {}), screen: 'battle', battle: ui };
@@ -203,11 +203,11 @@ export function battleScreen(app, { robots, difficulty, seed = Date.now() }) {
     const survivors = aliveUnits(state, 'player');
     root.append(h('div', { class: 'modal', 'data-result': state.winner },
       h('div', { class: 'modal-box' },
-        h('h1', {}, win ? '🏆 VICTORY!' : '💥 DEFEATED'),
-        h('p', {}, win ? `Your robots won in ${state.round} rounds!` : 'The enemy robots were too strong. Try new parts in the Garage!'),
+        h('h1', {}, win ? (boss ? '👑 BOSS DEFEATED!' : '🏆 VICTORY!') : '💥 DEFEATED'),
+        h('p', {}, win ? `Your robots won in ${state.round} rounds!` : boss ? 'The boss was too strong. Bring more robots or combine them!' : 'The enemy robots were too strong. Try new parts in the Garage!'),
         win ? h('div', { class: 'row' }, survivors.map((u) => robotPicture(null, 90, 90, u))) : null,
         h('div', { class: 'row' },
-          button('🔁 New Level', () => app.go('battle', { robots, difficulty }), { class: 'big', attrs: { 'data-action': 'again' } }),
+          button('🔁 New Level', () => app.go('battle', { robots, difficulty, map, size, boss }), { class: 'big', attrs: { 'data-action': 'again' } }),
           button('🔧 Garage', () => app.go('garage'), { class: 'big' }),
           button('🏠 Menu', () => app.go('menu'), { class: 'big' })))));
   }

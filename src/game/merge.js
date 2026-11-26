@@ -70,6 +70,6 @@ export function mergeUnits(a, b, newId) {
     guarding: false,
     lockOn: a.lockOn || b.lockOn,
     acted: true,
-    scale: cores.length === 3 ? 1.6 : 1.35,
+    scale: cores.length >= 3 ? 2 : 1.5,
   };
 }
