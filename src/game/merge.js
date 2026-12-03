@@ -1,5 +1,6 @@
 // Combining robots into super robots. Only certain body-core combinations match.
-import { LEGS } from '../data/parts.js';
+import { LEGS, ARMORS, KICK, GUARD } from '../data/parts.js';
+import { collectAttacks } from './robot.js';
 
 export const RECIPES = [
   { cores: ['Car', 'Jet'], name: 'Sky Racer', legs: 'jets', ultimate: { id: 'ult-skystorm', name: 'Sky Storm', icon: '🌪️', type: 'storm', dmg: 22, range: 8, pierce: 0.4 } },
@@ -32,32 +33,54 @@ export function partnersFor(core) {
   return [...result].sort();
 }
 
+// How much stronger combined robots get: 2 robots hit 1.3x harder, 3 robots 1.6x.
+export const MERGE_POWER = { 2: { dmg: 1.3, hp: 1.25, armor: 2 }, 3: { dmg: 1.6, hp: 1.45, armor: 4 } };
+
+// Builds the super robot from all of its parts, so stats come from every robot inside it.
 export function mergeUnits(a, b, newId) {
   const cores = [...a.cores, ...b.cores];
   const recipe = recipeFor(cores);
   if (!recipe) throw new Error('These robots cannot combine');
+  const blueprints = [...a.blueprints, ...b.blueprints];
+  const power = MERGE_POWER[Math.min(3, blueprints.length)];
   const best = [a, b].reduce((p, c) => (c.move + c.climb > p.move + p.climb ? c : p));
   const legs = recipe.legs ? LEGS[recipe.legs] : null;
-  const attacks = [];
-  for (const atk of [...a.attacks, ...b.attacks]) {
-    if (atk.id.startsWith('ult-')) continue;
-    if (!attacks.some((x) => x.id === atk.id)) attacks.push({ ...atk });
+
+  // Same weapon in two robots becomes a MEGA version.
+  const byId = new Map();
+  for (const bp of blueprints) {
+    for (const atk of collectAttacks(bp)) {
+      const prev = byId.get(atk.id);
+      if (prev) byId.set(atk.id, { ...prev, name: prev.name.startsWith('Mega') ? prev.name : `Mega ${prev.name}`, dmg: prev.dmg && Math.round(prev.dmg * 1.4), heal: prev.heal && Math.round(prev.heal * 1.4), mega: true });
+      else byId.set(atk.id, { ...atk });
+    }
   }
-  const guardIdx = attacks.findIndex((x) => x.id === 'guard');
-  const guard = attacks.splice(guardIdx, 1)[0];
-  attacks.unshift({ ...recipe.ultimate, cooldown: 3 });
-  attacks.push(guard);
-  const maxHp = a.maxHp + b.maxHp + 20;
+  const attacks = [...byId.values()].map((atk) => ({
+    ...atk,
+    dmg: atk.dmg ? Math.round(atk.dmg * power.dmg) : atk.dmg,
+    heal: atk.heal ? Math.round(atk.heal * power.dmg) : atk.heal,
+  }));
+  attacks.sort((p, q) => (q.dmg || 0) - (p.dmg || 0));
+  attacks.unshift({ ...recipe.ultimate, dmg: Math.round(recipe.ultimate.dmg * (blueprints.length >= 3 ? 1.2 : 1)), cooldown: 3 });
+  attacks.push({ ...KICK, dmg: Math.round(KICK.dmg * power.dmg) }, { ...GUARD });
+
+  const suits = blueprints.map((bp) => ARMORS[bp.armor] || ARMORS.none);
+  // baseMaxHp is the robots' HP before any combining bonus, so bonuses never stack twice.
+  const baseMaxHp = (a.baseMaxHp ?? a.maxHp) + (b.baseMaxHp ?? b.maxHp);
+  const maxHp = Math.round(baseMaxHp * power.hp) + 20;
+  const healthy = (a.hp + b.hp) / (a.maxHp + b.maxHp);
+  const shieldMax = suits.reduce((sum, x) => sum + (x.shield || 0), 0);
   return {
     ...a,
     id: newId,
     name: recipe.name,
-    blueprints: [...a.blueprints, ...b.blueprints],
+    blueprints,
     cores,
     recipe: recipe.name,
+    baseMaxHp,
     maxHp,
-    hp: Math.min(maxHp, a.hp + b.hp + 20),
-    armor: Math.max(a.armor, b.armor) + 2,
+    hp: Math.max(1, Math.min(maxHp, Math.round(maxHp * healthy) + 10)),
+    armor: Math.max(a.armor, b.armor) + power.armor,
     move: legs ? Math.max(best.move, legs.move) : best.move,
     climb: legs ? Math.max(best.climb, legs.climb) : best.climb,
     jump: legs ? Math.max(best.jump, legs.jump) : best.jump,
@@ -65,11 +88,19 @@ export function mergeUnits(a, b, newId) {
     legsId: legs ? legs.id : best.legsId,
     meleeBonus: Math.max(a.meleeBonus, b.meleeBonus),
     strongGuard: a.strongGuard || b.strongGuard,
+    thorns: suits.reduce((sum, x) => sum + (x.thorns || 0), 0),
+    regen: suits.reduce((sum, x) => sum + (x.regen || 0), 0),
+    shieldMax,
+    shield: shieldMax,
+    heavy: true,
     attacks,
     cooldowns: {},
     guarding: false,
+    frozen: false,
+    burn: null,
     lockOn: a.lockOn || b.lockOn,
     acted: true,
+    power: power.dmg,
     scale: cores.length >= 3 ? 2 : 1.5,
   };
 }

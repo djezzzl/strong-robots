@@ -137,6 +137,9 @@ h2 { font-size: 20px; color: var(--muted); }
 .round { flex: 1; text-align: center; font-weight: 800; font-size: 20px; display: flex; flex-direction: column; line-height: 1.2; }
 .round small { color: var(--gold); font-size: 15px; font-weight: 700; }
 .end-turn { background: linear-gradient(#66bb6a, #2e7d32); box-shadow: 0 5px 0 #1b5e20; }
+.top-actions { display: flex; gap: 10px; }
+.auto { background: linear-gradient(#7e57c2, #4527a0); box-shadow: 0 5px 0 #311b92; }
+.auto.on { background: linear-gradient(#ffd54f, #ff8f00); box-shadow: 0 5px 0 #e65100; color: #1b1f24; animation: pulse 1s infinite alternate; }
 .canvas-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
 .battle-canvas { width: auto; height: auto; max-width: 100%; max-height: 100%; border-radius: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); touch-action: none; }
 .battle-panel { display: flex; gap: 12px; align-items: center; background: var(--panel); border-radius: var(--radius); padding: 8px 12px; height: 104px; flex-shrink: 0; }

@@ -1,6 +1,6 @@
 // Battle state machine. Every action mutates state and returns events for the view to animate.
 import { createRng } from '../core/rng.js';
-import { HEADS, ARMS, LEGS, GUARD } from '../data/parts.js';
+import { HEADS, ARMS, LEGS, BODIES, ARMORS, GUARD } from '../data/parts.js';
 import { BOSSES, PICKUPS } from '../data/maps.js';
 import { buildUnit } from './robot.js';
 import { canMerge, mergeUnits, recipeFor, RECIPES } from './merge.js';
@@ -9,22 +9,21 @@ import { reachable, pathTo, posKey, cellAt, setCell, isSolid, landingY, EMPTY, S
 import { targetsFor, stormVictims, rollDamage, dist, isDamaging } from './combat.js';
 
 const ENEMY_POOLS = {
-  1: { heads: ['visor', 'helm'], arms: ['blaster', 'fist', 'saw', 'shield'], legs: ['walker', 'wheels', 'tracks'] },
-  2: { heads: ['visor', 'helm', 'radar', 'dragon'], arms: ['blaster', 'lance', 'cannon', 'fist', 'saw', 'hammer', 'shield'], legs: ['walker', 'wheels', 'tracks', 'spider'] },
-  3: { heads: Object.keys(HEADS), arms: Object.keys(ARMS), legs: Object.keys(LEGS) },
+  1: { heads: ['visor', 'helm', 'horns', 'antenna'], arms: ['blaster', 'fist', 'saw', 'shield', 'sword', 'grapple'], legs: ['walker', 'wheels', 'tracks'], armors: ['none', 'none', 'plates'] },
+  2: { heads: ['visor', 'helm', 'radar', 'dragon', 'horns', 'cyclops', 'antenna'], arms: ['blaster', 'lance', 'cannon', 'fist', 'saw', 'hammer', 'shield', 'sword', 'flame', 'freeze', 'grapple', 'claw'], legs: ['walker', 'wheels', 'tracks', 'spider'], armors: ['none', 'plates', 'spikes', 'nano'] },
+  3: { heads: Object.keys(HEADS), arms: Object.keys(ARMS), legs: Object.keys(LEGS), armors: Object.keys(ARMORS) },
 };
-const BODY_BY_CORE = { Car: 'racer', Jet: 'jet', Titan: 'titan', Beast: 'beast', Tank: 'tank' };
-const ENEMY_NAMES = ['Drone', 'Crusher', 'Vexor', 'Spike', 'Gloom', 'Rustor', 'Zapper', 'Ravage', 'Krank', 'Shadow'];
-const ENEMY_COLORS = ['#5d4037', '#455a64', '#6a1b9a', '#b71c1c', '#37474f', '#4e342e'];
+const ENEMY_NAMES = ['Drone', 'Crusher', 'Vexor', 'Spike', 'Gloom', 'Rustor', 'Zapper', 'Ravage', 'Krank', 'Shadow', 'Scrap', 'Venom', 'Grim', 'Havoc', 'Fang', 'Doomer'];
+const ENEMY_COLORS = ['#5d4037', '#455a64', '#6a1b9a', '#b71c1c', '#37474f', '#4e342e', '#1b5e20', '#0d47a1', '#e65100', '#880e4f', '#263238', '#827717'];
 
 export function randomEnemyBlueprint(rng, tier, core) {
   const pool = ENEMY_POOLS[tier];
-  const body = core ? BODY_BY_CORE[core] : rng.pick(tier === 1 ? ['racer', 'beast', 'jet'] : Object.values(BODY_BY_CORE));
+  const bodies = Object.values(BODIES).filter((b) => (core ? b.core === core : tier > 1 || ['Car', 'Beast', 'Jet'].includes(b.core)));
   let left = rng.pick(pool.arms);
   if (left === 'shield') left = 'blaster';
   return {
     name: rng.pick(ENEMY_NAMES), color: rng.pick(ENEMY_COLORS),
-    head: rng.pick(pool.heads), body, left, right: rng.pick(pool.arms), legs: rng.pick(pool.legs),
+    head: rng.pick(pool.heads), body: rng.pick(bodies).id, left, right: rng.pick(pool.arms), legs: rng.pick(pool.legs), armor: rng.pick(pool.armors),
   };
 }
 
@@ -90,9 +89,67 @@ export function movesFor(state, id) {
 
 function damageUnit(state, target, amount, events) {
   if (target.hp <= 0) return;
+  if (target.shield > 0) {
+    const blocked = Math.min(target.shield, amount);
+    target.shield -= blocked;
+    amount -= blocked;
+    events.push({ type: 'shield', id: target.id, amount: blocked, left: target.shield });
+    if (!amount) return;
+  }
   target.hp = Math.max(0, target.hp - amount);
   events.push({ type: 'damage', id: target.id, amount, hp: target.hp });
   if (target.hp === 0) events.push({ type: 'destroy', id: target.id });
+  else if (target.boss && !target.enraged && target.hp <= target.maxHp / 2) {
+    target.enraged = true;
+    events.push({ type: 'enrage', id: target.id, name: target.name });
+  }
+}
+
+function healUnit(target, amount, events) {
+  const gained = Math.min(Math.round(amount), target.maxHp - target.hp);
+  if (gained <= 0 || target.hp <= 0) return;
+  target.hp += gained;
+  events.push({ type: 'heal', id: target.id, amount: gained, hp: target.hp });
+}
+
+function addStatus(target, attack, events) {
+  if (target.hp <= 0) return;
+  if (attack.freeze && !target.boss) {
+    target.frozen = true;
+    events.push({ type: 'status', id: target.id, text: '❄️ FROZEN', color: '#80d8ff' });
+  }
+  if (attack.burn) {
+    target.burn = { dmg: attack.burn, turns: 2 };
+    events.push({ type: 'status', id: target.id, text: '🔥 BURNING', color: '#ff7043' });
+  }
+}
+
+// One hit of an attack on one robot, with every special effect the weapon has.
+function strike(state, unit, attack, t, events, mult = 1) {
+  for (let i = 0; i < (attack.hits || 1) && t.hp > 0; i++) {
+    const before = t.hp + (t.shield || 0);
+    damageUnit(state, t, Math.max(1, Math.round(rollDamage(attack, unit, t, state.rng) * mult)), events);
+    const dealt = before - t.hp - (t.shield || 0);
+    if (attack.lifesteal) healUnit(unit, dealt * attack.lifesteal, events);
+  }
+  addStatus(t, attack, events);
+  if (attack.type === 'melee' && t.thorns && unit.hp > 0) {
+    events.push({ type: 'status', id: unit.id, text: '🌵 OUCH!', color: '#ffab40' });
+    damageUnit(state, unit, t.thorns, events);
+  }
+}
+
+// Grapple: drag the target along the ground until it stands next to the attacker.
+function pull(state, unit, t, events) {
+  const dir = Math.sign(unit.x - t.x);
+  while (t.hp > 0 && dist(t, unit) > 1 && !t.heavy) {
+    const nx = t.x + dir;
+    if (isSolid(state.level, nx, t.y) || aliveUnits(state).some((u) => u.x === nx && u.y === t.y)) break;
+    const from = { x: t.x, y: t.y };
+    t.x = nx;
+    events.push({ type: 'push', id: t.id, from, to: { x: nx, y: t.y } });
+    applyGravity(state, events);
+  }
 }
 
 function applyGravity(state, events) {
@@ -195,17 +252,19 @@ export function performAction(state, id, attackId, target = {}) {
   } else if (attack.type === 'buff') {
     unit.lockOn = true;
     events.push({ type: 'buff', id, name: attack.name });
+  } else if (attack.type === 'rally') {
+    for (const f of aliveUnits(state, unit.team)) f.powerUp = true;
+    events.push({ type: 'buff', id, name: attack.name });
+    for (const f of aliveUnits(state, unit.team)) events.push({ type: 'status', id: f.id, text: '⚡ POWER UP', color: '#ffd54f' });
   } else if (attack.type === 'heal') {
     const t = getUnit(state, target.unitId);
     if (!t || !targetsFor(state, unit, attack).units.includes(t.id)) return events;
-    const amount = Math.min(attack.heal, t.maxHp - t.hp);
-    t.hp += amount;
     events.push({ type: 'attack', id, attack, from: { x: unit.x, y: unit.y }, to: { x: t.x, y: t.y } });
-    events.push({ type: 'heal', id: t.id, amount, hp: t.hp });
+    healUnit(t, attack.heal, events);
   } else if (attack.type === 'storm') {
     const victims = stormVictims(state, unit, attack);
     events.push({ type: 'attack', id, attack, from: { x: unit.x, y: unit.y }, to: { x: unit.x, y: unit.y }, targets: victims.map((v) => ({ x: v.x, y: v.y })) });
-    for (const v of victims) damageUnit(state, v, rollDamage(attack, unit, v, state.rng), events);
+    for (const v of victims) strike(state, unit, attack, v, events);
     unit.lockOn = false;
     unit.powerUp = false;
   } else {
@@ -216,8 +275,8 @@ export function performAction(state, id, attackId, target = {}) {
     const to = t ? { x: t.x, y: t.y } : { x: target.x, y: target.y };
     if (to.x !== unit.x) unit.facing = to.x > unit.x ? 1 : -1;
     events.push({ type: 'attack', id, attack, from: { x: unit.x, y: unit.y }, to });
-    if (t) damageUnit(state, t, rollDamage(attack, unit, t, state.rng), events);
-    else damageCrate(state, to.x, to.y, Math.round(attack.dmg * (unit.lockOn ? 1.6 : 1)), events);
+    if (t) strike(state, unit, attack, t, events);
+    else damageCrate(state, to.x, to.y, Math.round(attack.dmg * (attack.hits || 1) * (unit.lockOn ? 1.6 : 1)), events);
     if (attack.splash) {
       for (const o of aliveUnits(state)) {
         if (o.team !== unit.team && o !== t && dist(o, to) <= 1) damageUnit(state, o, Math.round(rollDamage(attack, unit, o, state.rng) / 2), events);
@@ -226,6 +285,21 @@ export function performAction(state, id, attackId, target = {}) {
         if ((dx || dy) && cellAt(state.level, to.x + dx, to.y + dy) === CRATE) damageCrate(state, to.x + dx, to.y + dy, 15, events);
       }
     }
+    if (attack.chain && t) {
+      // Lightning jumps from each victim to the closest enemy it has not hit yet.
+      const hit = new Set([t.id]);
+      let from = t;
+      for (let i = 0; i < attack.chain; i++) {
+        const next = aliveUnits(state).filter((o) => o.team !== unit.team && !hit.has(o.id) && dist(o, from) <= 2)
+          .sort((p, q) => dist(p, from) - dist(q, from))[0];
+        if (!next) break;
+        hit.add(next.id);
+        events.push({ type: 'attack', id, attack: { ...attack, chainHop: true }, from: { x: from.x, y: from.y }, to: { x: next.x, y: next.y } });
+        strike(state, unit, attack, next, events, 0.7);
+        from = next;
+      }
+    }
+    if (t && attack.pull && t.hp > 0) pull(state, unit, t, events);
     if (t && attack.knockback && t.hp > 0) knockback(state, unit, t, attack.knockback, events);
     unit.lockOn = false;
     unit.powerUp = false;
@@ -274,6 +348,17 @@ function startTeamTurn(state, team, events) {
     u.guarding = false;
     for (const k of Object.keys(u.cooldowns)) u.cooldowns[k] = Math.max(0, u.cooldowns[k] - 1);
     if (cellAt(state.level, u.x, u.y) === SPIKES) damageUnit(state, u, 8, events);
+    if (u.burn && u.hp > 0) {
+      damageUnit(state, u, u.burn.dmg, events);
+      u.burn = --u.burn.turns > 0 ? u.burn : null;
+    }
+    if (u.regen && u.hp > 0) healUnit(u, u.regen, events);
+    if (u.shieldMax && u.hp > 0) u.shield = Math.min(u.shieldMax, (u.shield || 0) + 10);
+    if (u.frozen && u.hp > 0) {
+      u.frozen = false;
+      u.moved = true;
+      events.push({ type: 'status', id: u.id, text: '❄️ FROZEN — can\'t move', color: '#80d8ff' });
+    }
   }
   checkWinner(state, events);
 }

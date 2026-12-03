@@ -4,7 +4,7 @@ import { BattleView } from '../render/battle-view.js';
 import { sfx } from '../render/sfx.js';
 import { LEGS } from '../data/parts.js';
 import { createBattle, getUnit, aliveUnits, movesFor, moveUnit, performAction, mergeOptions, combinePartners, mergeRobots, endTurn, canUse } from '../game/battle.js';
-import { runEnemyTurn } from '../game/ai.js';
+import { runEnemyTurn, runTeamTurn } from '../game/ai.js';
 import { targetsFor, stormVictims, isSelfAction, dist } from '../game/combat.js';
 import { posKey, cellAt, CRATE } from '../game/terrain.js';
 
@@ -14,13 +14,17 @@ export function battleScreen(app, { robots, difficulty, map, size, boss, seed = 
   const canvas = h('canvas', { class: 'battle-canvas', 'aria-label': 'Battlefield' });
   const view = new BattleView(canvas);
   const panel = h('div', { class: 'battle-panel' });
+  let autoplay = false;
+  const autoBtn = button('🤖 Auto', () => toggleAuto(), { class: 'small auto', attrs: { 'data-action': 'autoplay', 'aria-pressed': 'false' } });
   const roundLabel = h('b');
   const hintLabel = h('small');
   const root = h('div', { class: 'screen battle' },
     h('header', { class: 'topbar' },
       button('⬅ Quit', () => { view.stop(); app.go('menu'); }, { class: 'small' }),
       h('div', { class: 'round' }, roundLabel, hintLabel),
-      button('End Turn ⏭', () => finishTurn(), { class: 'small end-turn', attrs: { 'data-action': 'end-turn' } })),
+      h('div', { class: 'top-actions' },
+        autoBtn,
+        button('End Turn ⏭', () => finishTurn(), { class: 'small end-turn', attrs: { 'data-action': 'end-turn' } }))),
     h('div', { class: 'canvas-wrap' }, canvas),
     panel);
 
@@ -76,7 +80,7 @@ export function battleScreen(app, { robots, difficulty, map, size, boss, seed = 
         h('div', {},
           h('b', {}, unit.name, unit.recipe ? ' ⭐' : ''),
           h('div', { class: 'hp' }, h('div', { style: `width:${(unit.hp / unit.maxHp) * 100}%` }), h('span', {}, `${unit.hp}/${unit.maxHp}`)),
-          h('small', {}, `🛡️${unit.armor} 👟${unit.move} ${LEGS[unit.legsId]?.name || ''} · ${status}`))),
+          h('small', {}, `🛡️${unit.armor} 👟${unit.move} ${unit.power ? `💥x${unit.power} ` : ''}${LEGS[unit.legsId]?.name || ''} · ${status}`))),
       mine ? h('div', { class: 'actions' },
         partners.length ? h('button', {
           class: `action combine ${merges.length ? 'ready' : 'far'} ${pending === 'merge' ? 'active' : ''}`, 'data-attack': 'merge', disabled: !myTurn(),
@@ -89,7 +93,7 @@ export function battleScreen(app, { robots, difficulty, map, size, boss, seed = 
             class: `action ${pending === atk ? 'active' : ''} ${atk.id.startsWith('ult') ? 'ultimate' : ''}`,
             'data-attack': atk.id, disabled: !ok,
             onclick: () => chooseAttack(unit, atk),
-          }, h('span', { class: 'icon' }, atk.icon), h('span', {}, atk.name), cd > 0 ? h('small', {}, `⏳${cd}`) : atk.dmg ? h('small', {}, `💥${atk.dmg}`) : null);
+          }, h('span', { class: 'icon' }, atk.icon), h('span', {}, atk.name), cd > 0 ? h('small', {}, `⏳${cd}`) : atk.dmg ? h('small', {}, `💥${atk.dmg}${atk.hits ? `×${atk.hits}` : ''}${atk.freeze ? '❄️' : ''}${atk.burn ? '🔥' : ''}${atk.chain ? '⛓️' : ''}${atk.lifesteal ? '🧛' : ''}${atk.pull ? '🪝' : ''}`) : atk.type === 'rally' ? h('small', {}, 'team ⚡') : null);
         })) : h('div', { class: 'hint' }, 'Enemy robot — tap one of your robots to command it.'));
   }
 
@@ -104,7 +108,29 @@ export function battleScreen(app, { robots, difficulty, map, size, boss, seed = 
     await view.play(events);
     refresh();
     if (state.winner) return showResult();
-    if (state.team === 'player') autoAdvance();
+    if (state.team === 'player') {
+      if (autoplay) return autoTurn();
+      autoAdvance();
+    }
+  }
+
+  // Autoplay: the robot brain plays your team too. Tap again to take control back.
+  function toggleAuto() {
+    sfx.click();
+    autoplay = !autoplay;
+    autoBtn.classList.toggle('on', autoplay);
+    autoBtn.textContent = autoplay ? '🤖 Auto ON' : '🤖 Auto';
+    autoBtn.setAttribute('aria-pressed', String(autoplay));
+    hint = autoplay ? 'Autoplay is ON — watch your robots fight!' : 'Your turn! Move and attack.';
+    if (autoplay && myTurn()) autoTurn(); else refresh();
+  }
+
+  async function autoTurn() {
+    if (!autoplay || !myTurn()) return;
+    pending = null;
+    await view.wait(350);
+    if (!autoplay || !myTurn()) return;
+    play([...runTeamTurn(state, 'player'), ...runEnemyTurn(state)]);
   }
 
   function autoAdvance() {

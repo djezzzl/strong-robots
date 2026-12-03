@@ -13,19 +13,22 @@ function pickupValue(state, unit, cell) {
   return 6;
 }
 
+// Extra value for special effects, so robots use their cool weapons.
+const effectBonus = (attack, t) => (attack.freeze && !t.frozen ? 8 : 0) + (attack.burn && !t.burn ? attack.burn : 0) + (attack.chain ? 4 * attack.chain : 0) + (attack.lifesteal ? 5 : 0) + (attack.pull ? 3 : 0);
+
 function scoreAttack(state, unit, attack, from) {
   if (attack.type === 'storm') {
     const victims = stormVictims(state, unit, attack, from);
     if (!victims.length) return null;
-    const score = victims.reduce((s, v) => s + Math.min(v.hp, baseDamage(attack, unit, v)) + (baseDamage(attack, unit, v) >= v.hp ? 40 : 0), 0);
+    const score = victims.reduce((s, v) => s + Math.min(v.hp, baseDamage(attack, unit, v)) + (baseDamage(attack, unit, v) >= v.hp ? 40 : 0) + effectBonus(attack, v), 0);
     return { score, target: {} };
   }
   if (!attack.dmg) return null;
   let best = null;
   for (const tid of targetsFor(state, unit, attack, from).units) {
     const t = getUnit(state, tid);
-    const dmg = baseDamage(attack, unit, t);
-    const score = Math.min(t.hp, dmg) + (dmg >= t.hp ? 40 : 0) + (attack.splash ? 5 : 0);
+    const dmg = baseDamage(attack, unit, t) * (attack.hits || 1);
+    const score = Math.min(t.hp, dmg) + (dmg >= t.hp ? 40 : 0) + (attack.splash ? 5 : 0) + effectBonus(attack, t);
     if (!best || score > best.score) best = { score, target: { unitId: tid } };
   }
   return best;
@@ -60,7 +63,7 @@ function approach(state, unit) {
 
 export function actUnit(state, unit) {
   const events = [];
-  if (state.difficulty === 'hard') {
+  if (unit.team === 'player' || state.difficulty === 'hard') {
     const partner = mergeOptions(state, unit.id)[0];
     if (partner) {
       const evs = mergeRobots(state, unit.id, partner);
@@ -88,13 +91,13 @@ export function actUnit(state, unit) {
   return events;
 }
 
-// Runs a whole enemy turn and hands control back to the player.
-export function runEnemyTurn(state) {
+// Lets the AI play every robot of `team` that has not acted yet. Used by enemies and by Autoplay.
+export function runTeamTurn(state, team) {
   const events = [];
-  if (state.team !== 'enemy') return events;
+  if (state.team !== team) return events;
   const done = new Set();
   for (let guard = 0; guard < 20 && !state.winner; guard++) {
-    const unit = aliveUnits(state, 'enemy').find((u) => !done.has(u.id) && !u.acted);
+    const unit = aliveUnits(state, team).find((u) => !done.has(u.id) && !u.acted);
     if (!unit) break;
     done.add(unit.id);
     events.push(...actUnit(state, unit));
@@ -102,3 +105,6 @@ export function runEnemyTurn(state) {
   events.push(...endTurn(state));
   return events;
 }
+
+// Runs a whole enemy turn and hands control back to the player.
+export const runEnemyTurn = (state) => runTeamTurn(state, 'enemy');

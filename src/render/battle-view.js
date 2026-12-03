@@ -220,6 +220,29 @@ export class BattleView {
         await this.wait(350);
         return;
       }
+      case 'shield': {
+        if (!a) return;
+        const c = this.center(a);
+        this.effects.push({ kind: 'bubble', x: c.x, y: c.y - 20, r: 30 * a.unit.scale, life: 0.4 });
+        this.float(c.x, c.y - 40, `🛡️${e.amount}`, '#4fc3f7', 22);
+        await this.wait(180);
+        return;
+      }
+      case 'status': {
+        if (!a) return;
+        const c = this.center(a);
+        this.float(c.x, c.y - 60, e.text, e.color, 20);
+        this.burst(c.x, c.y, e.color, 8, 100);
+        await this.wait(220);
+        return;
+      }
+      case 'enrage': {
+        if (a) { a.flash = 1; const c = this.center(a); this.burst(c.x, c.y, '#ff1744', 40, 300); }
+        this.shakeAmp = 16;
+        sfx.boom();
+        await this.showBanner(`${e.name.toUpperCase()} IS ANGRY!`, '#ff5252', 1100);
+        return;
+      }
       case 'merge': return this.animateMerge(e);
       case 'turn':
         return this.showBanner(e.team === 'player' ? 'YOUR TURN' : 'ENEMY TURN', e.team === 'player' ? '#42a5f5' : '#ef5350', 750);
@@ -238,11 +261,12 @@ export class BattleView {
       const dx = Math.sign(e.to.x - e.from.x) * 0.45;
       const dy = Math.sign(e.to.y - e.from.y) * 0.3;
       await this.tween(120, (p) => { if (a) { a.ox = dx * p; a.oy = dy * p; } });
-      this.burst(to.x, to.y, attack.id === 'fire' ? '#ff7043' : '#fff59d', 12, 180);
+      if (attack.burn) this.effects.push({ kind: 'beam', from, to, color: '#ff6d00', width: 16, life: 0.3 });
+      this.burst(to.x, to.y, attack.burn || attack.id === 'fire' ? '#ff7043' : attack.lifesteal ? '#e040fb' : '#fff59d', attack.hits ? 20 : 12, 180);
       await this.tween(140, (p) => { if (a) { a.ox = dx * (1 - p); a.oy = dy * (1 - p); } });
     } else if (attack.type === 'beam') {
       sfx.laser();
-      const color = attack.id.includes('lance') ? '#80d8ff' : attack.id.startsWith('ult') ? '#ffd54f' : '#ff5252';
+      const color = attack.freeze ? '#b3e5fc' : attack.chain ? '#fff176' : attack.pull ? '#bcaaa4' : attack.burn ? '#76ff03' : attack.id.includes('lance') ? '#80d8ff' : attack.id.startsWith('ult') || attack.id.startsWith('boss') ? '#ffd54f' : '#ff5252';
       this.effects.push({ kind: 'beam', from, to, color, width: attack.id.startsWith('ult') ? 14 : 6, life: 0.3 });
       await this.wait(220);
       this.burst(to.x, to.y, color, 10, 150);
@@ -297,6 +321,11 @@ export class BattleView {
       const actor = { unit, x: e.at.x, y: e.at.y, hp: unit.hp, alpha: 1, flash: 1, ox: 0, oy: 0, pop: 0.2 };
       this.actors.set(unit.id, actor);
       this.tween(500, (p) => { actor.pop = 0.2 + 0.8 * p + Math.sin(p * Math.PI) * 0.25; });
+    }
+    if (unit) {
+      const c2 = this.center(e.at);
+      this.float(c2.x, c2.y - 90, `❤️ ${unit.maxHp} HP`, '#69f0ae', 26);
+      this.float(c2.x, c2.y - 60, `💥 POWER x${unit.power}`, '#ffd54f', 26);
     }
     await this.showBanner(`${e.name.toUpperCase()}!`, '#ffd54f', 1300);
   }
@@ -529,6 +558,8 @@ export class BattleView {
         ctx.beginPath(); ctx.moveTo(px - 9, ay - 10); ctx.lineTo(px + 9, ay - 10); ctx.lineTo(px, ay); ctx.closePath(); ctx.fill();
       }
       if (u.powerUp) ctx.fillText('⚡', bcx + side + (u.guarding ? 22 : 0), by + 8);
+      const marks = `${u.frozen ? '❄️' : ''}${u.burn ? '🔥' : ''}${u.enraged ? '😡' : ''}${u.shield > 0 ? '🔵' : ''}`;
+      if (marks) { ctx.font = '14px system-ui, sans-serif'; ctx.fillText(marks, bcx, by - 6); ctx.font = '16px system-ui, sans-serif'; }
       if (u.recipe || u.boss) {
         ctx.font = `bold ${u.boss ? 15 : 12}px system-ui, sans-serif`;
         ctx.fillStyle = u.boss ? '#ff5252' : '#ffd54f';
@@ -552,6 +583,9 @@ export class BattleView {
         ctx.strokeStyle = '#fff'; ctx.lineWidth = fx.width / 3;
         ctx.beginPath(); ctx.moveTo(fx.from.x, fx.from.y); ctx.lineTo(fx.to.x, fx.to.y); ctx.stroke();
         ctx.shadowBlur = 0;
+      } else if (fx.kind === 'bubble') {
+        ctx.strokeStyle = '#4fc3f7'; ctx.lineWidth = 4; ctx.fillStyle = 'rgba(79,195,247,0.2)';
+        ctx.beginPath(); ctx.arc(fx.x, fx.y, fx.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       } else if (fx.kind === 'shell') {
         ctx.fillStyle = '#212121';
         ctx.beginPath(); ctx.arc(fx.x, fx.y, 8, 0, Math.PI * 2); ctx.fill();

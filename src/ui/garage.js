@@ -1,6 +1,6 @@
-// Robot builder: pick parts per slot, color and name. Up to 4 robots are kept.
+// Robot builder: pick parts per slot, color and name. Up to 10 robots are kept.
 import { h, robotPicture, robotStage, button } from './dom.js';
-import { SLOTS, COLORS, BODIES, HEADS, ARMS, LEGS } from '../data/parts.js';
+import { SLOTS, COLORS, BODIES, HEADS, ARMS, LEGS, ARMORS } from '../data/parts.js';
 import { buildUnit, powerRating, normalizeBlueprint } from '../game/robot.js';
 import { partnersFor, recipeFor } from '../game/merge.js';
 import { MAX_ROBOTS } from '../save.js';
@@ -8,12 +8,15 @@ import { sfx } from '../render/sfx.js';
 
 const NAMES = ['Blaze', 'Bolt', 'Titan', 'Rex', 'Nova', 'Jet', 'Turbo', 'Max', 'Spark', 'Rocky', 'Volt', 'Ace', 'Comet', 'Dash'];
 
+const effectTags = (a) => `${a.hits ? `×${a.hits}` : ''}${a.freeze ? '❄️' : ''}${a.burn ? '🔥' : ''}${a.chain ? '⛓️' : ''}${a.pull ? '🪝' : ''}${a.lifesteal ? '🧛' : ''}${a.knockback ? '💨' : ''}${a.splash ? '💥' : ''}`;
+
 function partStat(slot, part) {
+  if (slot === 'armor') return [part.armor ? `🛡️+${part.armor}` : '', part.hp ? `❤️+${part.hp}` : '', part.shield ? `🔵${part.shield}` : '', part.regen ? `💚+${part.regen}/turn` : '', part.thorns ? `🌵${part.thorns}` : '', part.move ? `👟${part.move}` : ''].filter(Boolean).join(' ') || '—';
   if (slot === 'body') return `❤️${part.hp} 🛡️${part.armor} · ${part.core}`;
   if (slot === 'legs') return `👟${part.move} 🧗${part.climb} 🦘${part.jump}`;
-  if (part.attack?.dmg) return `💥${part.attack.dmg} 🎯${part.attack.range}`;
+  if (part.attack?.dmg) return `💥${part.attack.dmg} 🎯${part.attack.range} ${effectTags(part.attack)}`;
   if (part.attack?.heal) return `💚${part.attack.heal}`;
-  if (part.skill?.dmg) return `💥${part.skill.dmg}`;
+  if (part.skill?.dmg) return `💥${part.skill.dmg} ${effectTags(part.skill)}`;
   if (part.armor) return `🛡️+${part.armor}`;
   return '';
 }
@@ -23,7 +26,7 @@ export function randomBlueprint() {
   return normalizeBlueprint({
     name: NAMES[Math.floor(Math.random() * NAMES.length)],
     color: COLORS[Math.floor(Math.random() * COLORS.length)],
-    head: pick(HEADS), body: pick(BODIES), left: pick(ARMS), right: pick(ARMS), legs: pick(LEGS),
+    head: pick(HEADS), body: pick(BODIES), left: pick(ARMS), right: pick(ARMS), legs: pick(LEGS), armor: pick(ARMORS),
   });
 }
 

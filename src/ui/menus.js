@@ -99,7 +99,7 @@ export function battleSetupScreen(app) {
       h('div', { class: 'choice-row' },
         choice(!boss, { 'data-boss': 'none' }, () => { boss = null; }, h('span', { class: 'map-icon' }, '👾'), h('b', {}, 'Enemy Robots'), h('small', {}, 'A gang of robots')),
         Object.values(BOSSES).map((b) => choice(boss === b.id, { 'data-boss': b.id, class: `choice boss ${boss === b.id ? 'active' : ''}` }, () => { boss = b.id; },
-          h('span', { class: 'map-icon' }, b.icon), h('b', {}, b.name), h('small', {}, `👑 RAID BOSS · ${b.desc}`)))),
+          h('span', { class: 'map-icon' }, b.icon), h('b', {}, b.name), h('small', {}, `👑 ${'⭐'.repeat(b.stars)} · ${b.desc}`)))),
       h('div', { class: 'choice-row' }, Object.entries(DIFFICULTY).map(([id, d]) => h('button', {
         class: `choice ${difficulty === id ? 'active' : ''} diff-${id}`, 'data-difficulty': id,
         onclick: () => { sfx.click(); difficulty = id; render(); },

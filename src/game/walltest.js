@@ -45,7 +45,7 @@ export function useWallAttack(state, attackId) {
     unit.lockOn = true;
     events.push({ type: 'buff', name: attack.name });
   } else {
-    const amount = Math.max(1, Math.round(baseDamage(attack, unit, wall) * (0.9 + state.rng.next() * 0.2)));
+    const amount = Math.max(1, Math.round(baseDamage(attack, unit, wall) * (attack.hits || 1) * (0.9 + state.rng.next() * 0.2)));
     wall.hp = Math.max(0, wall.hp - amount);
     state.totalDamage += amount;
     unit.lockOn = false;

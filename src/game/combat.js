@@ -22,13 +22,14 @@ export function inRange(level, attack, from, to) {
   return true;
 }
 
-export const isSelfAction = (attack) => attack.type === 'guard' || attack.type === 'buff' || attack.type === 'storm';
+export const isSelfAction = (attack) => ['guard', 'buff', 'storm', 'rally'].includes(attack.type);
 export const isDamaging = (attack) => Boolean(attack.dmg);
 
 export function baseDamage(attack, attacker, defender) {
   let dmg = attack.dmg * (attack.type === 'melee' ? 1 + (attacker.meleeBonus || 0) : 1);
   if (attacker.lockOn) dmg *= 1.6;
   if (attacker.powerUp) dmg *= 1.5;
+  if (attacker.enraged) dmg *= 1.3;
   dmg *= attacker.dmgScale ?? 1;
   dmg = Math.max(1, dmg - (defender.armor || 0) * (1 - (attack.pierce || 0)));
   if (defender.guarding) dmg *= defender.strongGuard ? 0.35 : 0.5;
